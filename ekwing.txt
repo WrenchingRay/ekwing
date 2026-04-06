@@ -1,0 +1,402 @@
+(function ekwingAudioInjector() {
+    'use strict';
+    
+    // ========== 配置 ==========
+    const CONFIG = {
+        sampleRate: 44100,
+        defaultGain: 1.2,
+        loopAudio: false
+    };
+    
+    // ========== 状态 ==========
+    const state = {
+        audioCtx: null,
+        savedFile: null,
+        isSelecting: false
+    };
+    
+    // ========== 初始化音频 ==========
+    function initAudioContext() {
+        if (!state.audioCtx) {
+            state.audioCtx = new (window.AudioContext || window.webkitAudioContext)({
+                sampleRate: CONFIG.sampleRate
+            });
+        }
+        if (state.audioCtx.state === 'suspended') {
+            return state.audioCtx.resume();
+        }
+        return Promise.resolve();
+    }
+    
+    // ========== 选择界面 ==========
+    function showSelector() {
+        return new Promise((resolve) => {
+            const existing = document.getElementById('ekwing-selector');
+            if (existing) existing.remove();
+            
+            const div = document.createElement('div');
+            div.id = 'ekwing-selector';
+            div.innerHTML = `
+                <div style="
+                    position: fixed;
+                    top: 50%;
+                    left: 50%;
+                    transform: translate(-50%, -50%);
+                    background: white;
+                    border: 2px solid #333;
+                    border-radius: 10px;
+                    padding: 25px;
+                    z-index: 99999;
+                    box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+                    font-family: Microsoft YaHei, SimHei, sans-serif;
+                    min-width: 320px;
+                    max-width: 90vw;
+                ">
+                    <h3 style="margin:0 0 20px 0;font-size:18px;color:#333;">选择音频来源</h3>
+                    
+                    <button id="btn-file" style="
+                        display: block;
+                        width: 100%;
+                        padding: 14px;
+                        margin: 8px 0;
+                        font-size: 15px;
+                        cursor: pointer;
+                        background: #4CAF50;
+                        color: white;
+                        border: none;
+                        border-radius: 6px;
+                    ">
+                        选择新文件
+                    </button>
+                    
+                    <button id="btn-mic" style="
+                        display: block;
+                        width: 100%;
+                        padding: 14px;
+                        margin: 8px 0;
+                        font-size: 15px;
+                        cursor: pointer;
+                        background: #2196F3;
+                        color: white;
+                        border: none;
+                        border-radius: 6px;
+                    ">
+                        使用真实麦克风
+                    </button>
+                    
+                    <div id="saved-file-box" style="
+                        margin-top: 15px;
+                        padding: 12px;
+                        background: #f5f5f5;
+                        border-radius: 6px;
+                        border-left: 4px solid #4CAF50;
+                        display: ${state.savedFile ? 'block' : 'none'};
+                    ">
+                        <div style="font-size:13px;color:#666;margin-bottom:8px;">上次使用：</div>
+                        <div style="font-size:15px;color:#333;font-weight:500;word-break:break-all;">
+                            ${state.savedFile ? state.savedFile.name : ''}
+                        </div>
+                        <div style="font-size:12px;color:#888;margin-top:4px;">
+                            时长：${state.savedFile ? state.savedFile.buffer.duration.toFixed(1) : 0}秒
+                        </div>
+                        <button id="btn-reuse" style="
+                            margin-top: 10px;
+                            padding: 8px 16px;
+                            font-size: 13px;
+                            cursor: pointer;
+                            background: #fff;
+                            color: #4CAF50;
+                            border: 1px solid #4CAF50;
+                            border-radius: 4px;
+                        ">再次使用此文件</button>
+                    </div>
+                    
+                    <button id="btn-cancel" style="
+                        margin-top: 15px;
+                        padding: 8px 16px;
+                        font-size: 13px;
+                        cursor: pointer;
+                        background: transparent;
+                        color: #999;
+                        border: none;
+                        float: right;
+                    ">取消</button>
+                </div>
+                <div id="ekwing-overlay" style="
+                    position: fixed;
+                    top: 0; left: 0; right: 0; bottom: 0;
+                    background: rgba(0,0,0,0.5);
+                    z-index: 99998;
+                "></div>
+            `;
+            
+            document.body.appendChild(div);
+            
+            const cleanup = () => div.remove();
+            
+            div.querySelector('#btn-file').onclick = () => {
+                cleanup();
+                selectFile().then(result => resolve(result));
+            };
+            
+            div.querySelector('#btn-mic').onclick = () => {
+                cleanup();
+                resolve({ mode: 'mic' });
+            };
+            
+            if (state.savedFile) {
+                div.querySelector('#btn-reuse').onclick = () => {
+                    cleanup();
+                    resolve({ 
+                        mode: 'file', 
+                        file: state.savedFile,
+                        isReuse: true 
+                    });
+                };
+            }
+            
+            const cancel = () => {
+                cleanup();
+                resolve({ mode: 'cancel' });
+            };
+            
+            div.querySelector('#btn-cancel').onclick = cancel;
+            div.querySelector('#ekwing-overlay').onclick = cancel;
+        });
+    }
+    
+    // ========== 选择文件 ==========
+    function selectFile() {
+        return new Promise((resolve) => {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.wav,.mp3,.ogg,.webm,audio/*';
+            
+            input.onchange = async (e) => {
+                const file = e.target.files[0];
+                if (!file) {
+                    resolve({ mode: 'cancel' });
+                    return;
+                }
+                
+                try {
+                    await initAudioContext();
+                    const arrayBuffer = await file.arrayBuffer();
+                    const buffer = await state.audioCtx.decodeAudioData(arrayBuffer);
+                    
+                    state.savedFile = {
+                        name: file.name,
+                        buffer: buffer,
+                        size: file.size,
+                        type: file.type
+                    };
+                    
+                    resolve({
+                        mode: 'file',
+                        file: state.savedFile,
+                        isReuse: false
+                    });
+                    
+                } catch (err) {
+                    alert('音频格式错误，请使用WAV或MP3格式');
+                    console.error(err);
+                    resolve({ mode: 'cancel' });
+                }
+            };
+            
+            input.click();
+        });
+    }
+    
+    // ========== 创建文件音频流 ==========
+    function createFileStream(fileData) {
+        const dest = state.audioCtx.createMediaStreamDestination();
+        const source = state.audioCtx.createBufferSource();
+        source.buffer = fileData.buffer;
+        
+        const compressor = state.audioCtx.createDynamicsCompressor();
+        compressor.threshold.value = -24;
+        compressor.knee.value = 30;
+        compressor.ratio.value = 12;
+        compressor.attack.value = 0.003;
+        compressor.release.value = 0.25;
+        
+        const gain = state.audioCtx.createGain();
+        gain.gain.value = CONFIG.defaultGain;
+        
+        source.connect(compressor);
+        compressor.connect(gain);
+        gain.connect(dest);
+        
+        source.start(0);
+        
+        // 不循环，播放一次
+        source.onended = () => {
+            console.log('音频播放结束：', fileData.name);
+        };
+        
+        const stream = dest.stream;
+        const track = stream.getAudioTracks()[0];
+        
+        // 伪装麦克风属性
+        Object.defineProperties(track, {
+            label: { 
+                get: () => 'Microphone (USB Audio Device)',
+                configurable: true 
+            },
+            readyState: { 
+                get: () => 'live',
+                configurable: true 
+            },
+            muted: { 
+                get: () => false,
+                configurable: true 
+            },
+            enabled: { 
+                value: true, 
+                writable: true,
+                configurable: true 
+            },
+            getSettings: { 
+                value: () => ({
+                    deviceId: 'default',
+                    groupId: 'default',
+                    sampleRate: state.audioCtx.sampleRate,
+                    sampleSize: 16,
+                    channelCount: 1,
+                    echoCancellation: false,
+                    autoGainControl: false,
+                    noiseSuppression: false,
+                    latency: 0.01,
+                    volume: 1.0
+                }),
+                configurable: true 
+            },
+            getCapabilities: {
+                value: () => ({
+                    deviceId: 'default',
+                    sampleRate: { min: 8000, max: 48000 },
+                    sampleSize: { min: 8, max: 32 },
+                    channelCount: { min: 1, max: 2 }
+                }),
+                configurable: true
+            },
+            clone: {
+                value: function() {
+                    return this;
+                },
+                configurable: true
+            },
+            stop: { 
+                value: function() {
+                    console.log('录音停止：', fileData.name);
+                    Object.defineProperty(this, 'readyState', {
+                        get: () => 'ended',
+                        configurable: true
+                    });
+                },
+                configurable: true 
+            }
+        });
+        
+        const origGetAudioTracks = stream.getAudioTracks.bind(stream);
+        stream.getAudioTracks = function() {
+            const tracks = origGetAudioTracks();
+            return tracks.length > 0 ? tracks : [track];
+        };
+        
+        console.log('开始播放：', fileData.name, '（', fileData.buffer.duration.toFixed(1), '秒）');
+        return stream;
+    }
+    
+    // ========== 拦截 getUserMedia ==========
+    const originalGUM = navigator.mediaDevices.getUserMedia;
+    
+    navigator.mediaDevices.getUserMedia = async function(constraints) {
+        if (!constraints.audio) {
+            return originalGUM.call(this, constraints);
+        }
+        
+        if (state.isSelecting) {
+            throw new Error('正在选择音频来源...');
+        }
+        
+        state.isSelecting = true;
+        
+        try {
+            await initAudioContext();
+            
+            const choice = await showSelector();
+            
+            if (choice.mode === 'cancel') {
+                throw new Error('用户取消选择');
+            }
+            
+            if (choice.mode === 'mic') {
+                console.log('尝试使用真实麦克风...');
+                try {
+                    return await originalGUM.call(this, constraints);
+                } catch (err) {
+                    alert('真实麦克风不可用，将自动切换到文件模式');
+                    const fileResult = await selectFile();
+                    if (fileResult.mode === 'cancel') {
+                        throw new Error('取消选择');
+                    }
+                    return createFileStream(fileResult.file);
+                }
+            }
+            
+            if (choice.mode === 'file') {
+                const prefix = choice.isReuse ? '[复用]' : '[新文件]';
+                console.log(prefix, choice.file.name);
+                return createFileStream(choice.file);
+            }
+            
+        } finally {
+            state.isSelecting = false;
+        }
+    };
+    
+    // ========== 拦截 enumerateDevices ==========
+    const originalEnum = navigator.mediaDevices.enumerateDevices;
+    
+    navigator.mediaDevices.enumerateDevices = async function() {
+        let devices = [];
+        try {
+            devices = await originalEnum.call(this);
+        } catch (e) {}
+        
+        const validDevices = devices.filter(d => {
+            if (d.kind !== 'audioinput') return true;
+            return d.label && d.label !== '' && d.label !== 'default';
+        });
+        
+        const hasAudioInput = validDevices.some(d => d.kind === 'audioinput');
+        if (!hasAudioInput) {
+            validDevices.push({
+                deviceId: 'default',
+                kind: 'audioinput',
+                label: 'Microphone (USB Audio Device)',
+                groupId: 'default',
+                toJSON: () => ({
+                    deviceId: 'default',
+                    kind: 'audioinput',
+                    label: 'Microphone (USB Audio Device)',
+                    groupId: 'default'
+                })
+            });
+        }
+        
+        return validDevices;
+    };
+    
+    // ========== 完成 ==========
+    console.log('[OK] 翼课网音频注入器已就绪');
+    console.log('功能：');
+    console.log('  - 每次录音前弹出选择界面');
+    console.log('  - 显示上次使用的文件名和时长');
+    console.log('  - 支持文件复用或重新选择');
+    console.log('  - 麦克风模式自动回退到文件模式');
+    console.log('');
+    console.log('[提示] 点击录音按钮开始使用');
+})();

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>下载页面</title>
+    <script>
+        window.onload = function() {
+            const link = document.createElement('a');
+            link.href = 'ekwing.txt';
+            link.download = 'ekwing.txt';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            
+            document.getElementById('msg').textContent = '文件已开始下载，如果没有自动下载，请点击下方按钮。';
+        };
+    </script>
+</head>
+<body style="font-family: sans-serif; text-align: center; padding: 50px;">
+    <h2>文件下载</h2>
+    <p id="msg">正在准备下载...</p>
+    <br>
+    <a href="ekwing.txt" download="ekwing.txt" style="
+        display: inline-block;
+        padding: 15px 30px;
+        background: #4CAF50;
+        color: white;
+        text-decoration: none;
+        border-radius: 5px;
+    ">手动下载 ekwing.txt</a>
+</body>
+</html>
